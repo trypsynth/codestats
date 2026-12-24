@@ -206,7 +206,7 @@ fn xml_document_instead_of(detected: &'static Language, body: &[u8], encoding: E
 
 /// Analyze a single file and merge its statistics into `results`.
 ///
-/// Returns an error for I/O or decoding failures.
+/// Returns `false` if name or language filters skip the path before opening it, and an error for I/O or decoding failures.
 pub fn process_file(
 	file_path: &Path,
 	vendored: bool,
@@ -215,13 +215,13 @@ pub fn process_file(
 	collect_details: bool,
 	languages: FileFilter,
 	cache: &mut DirCache,
-) -> Result<()> {
+) -> Result<bool> {
 	let filename = detection_name(file_path).context("Missing file name")?;
 	let Some((candidates, languages, skip)) = judge_name(file_path, &filename, vendored, languages, cache) else {
-		return Ok(());
+		return Ok(false);
 	};
 	if !worth_reading(&candidates, languages) {
-		return Ok(());
+		return Ok(false);
 	}
 	let mut file = File::open(file_path).with_context(|| format!("Failed to open file {}", file_path.display()))?;
 	// `fstat` on the open file rather than `stat` on its path, so the path is only looked up once.
@@ -238,7 +238,7 @@ pub fn process_file(
 		if is_probably_binary(head, encoding)
 			|| langs::detect_language(&[], Some(&decode_bytes(head, encoding, true))).language.is_none()
 		{
-			return Ok(());
+			return Ok(true);
 		}
 		file.rewind()?;
 	}
@@ -265,7 +265,7 @@ pub fn process_file(
 			}
 		}
 	}
-	Ok(())
+	Ok(true)
 }
 
 fn display_path(file_path: &Path, display_root: &Path) -> String {
