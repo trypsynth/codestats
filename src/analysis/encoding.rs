@@ -87,6 +87,15 @@ pub(super) fn decode_bytes(bytes: &[u8], encoding: FileEncoding, strip_bom: bool
 	encoding.encoding.decode(slice)
 }
 
+/// `bytes` as UTF-8 if a byte order mark says how they're encoded, without the mark, and otherwise as they are.
+pub(super) fn decode_marked(bytes: &[u8]) -> Cow<'_, [u8]> {
+	match Encoding::for_bom(bytes) {
+		None => Cow::Borrowed(bytes),
+		Some((Encoding::Utf8, len)) => Cow::Borrowed(&bytes[len..]),
+		Some((encoding, _)) => Cow::Owned(encoding.decode(bytes).into_owned().into_bytes()),
+	}
+}
+
 pub(super) fn is_probably_binary(sample: &[u8], encoding: FileEncoding) -> bool {
 	if sample.is_empty() {
 		return false;

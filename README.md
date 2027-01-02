@@ -17,7 +17,7 @@ codestats counts the code, comment, blank, and shebang lines in a codebase by la
   - Code blocks in Markdown, AsciiDoc, Org, and reStructuredText.
   - The code in literate Haskell, Agda, and Idris programs, whose prose counts as comments.
   - The code cells in Jupyter notebooks, in the notebook's kernel language or the language a cell magic such as `%%bash` names. Markdown cells count as comments, and outputs aren't counted.
-- Respects `.gitignore` and `.ignore` files.
+- Respects `.gitignore` and `.ignore` files, and matches them whatever the case where git does, as on Windows.
 - Skips generated files, such as lockfiles, minified scripts and styles, translations, IDE project files, and files marked `DO NOT EDIT`.
 - Skips vendored code, such as Go's `vendor` directory and `third_party`, as GitHub does.
 - Reads the linguist attributes in `.gitattributes` files, the same way GitHub does.
@@ -91,7 +91,7 @@ git ls-files -z | cs -
 fd -e rs | cs -
 ```
 
-The list can have one path per line or NUL-separated paths. Directories in the list are walked. The usual filters apply, except `.gitignore`, so hidden files are skipped unless you pass `-H`. A symbolic link to a file counts as that file. A symbolic link to a directory is followed only with `--symlinks`.
+The list can have one path per line or NUL-separated paths, in UTF-8, or in UTF-16 with a byte order mark, as Windows PowerShell writes it. Directories in the list are walked. The usual filters apply, except `.gitignore`, so hidden files are skipped unless you pass `-H`. A symbolic link to a file counts as that file. A symbolic link to a directory is followed only with `--symlinks`.
 
 Show per-file counts for `src/` as JSON:
 
@@ -185,7 +185,7 @@ If you don't give a path, codestats counts the current directory. If the path is
 - `--min-lines <N>`: hide languages with fewer than N lines.
 - `-H, --hidden`: include hidden files and directories. The `.git` directory is always skipped.
 - `--symlinks`: follow symbolic links. A link to one of its own parent directories is skipped and reported as an error.
-- `-e, --exclude <PATTERN>`: exclude files and directories that match a glob pattern. Repeatable.
+- `-e, --exclude <PATTERN>`: exclude files and directories that match a glob pattern. Repeatable. On Windows, the pattern can use `\` or `/` between directories.
 - `-L, --lang <LANGUAGE>`: count only this language. Repeatable, or comma-separated. Can't be combined with `--exclude-lang`.
 - `--exclude-lang <LANGUAGE>`: don't count this language. Repeatable, or comma-separated. Can't be combined with `--lang`.
 - `--ext <EXT>`: count only files with this extension, such as `rs` or `py`. Repeatable, or comma-separated.
@@ -226,7 +226,7 @@ codestats uses the first of these files that exists:
 1. The file you pass with `--config <path>`. It's an error if this file doesn't exist.
 2. `./.codestats.toml`
 3. `./codestats.toml`
-4. `~/.config/codestats/config.toml`
+4. `codestats/config.toml` in your configuration directory: `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS, and `%APPDATA%` on Windows
 5. `~/.codestats.toml`
 
 To ignore all of these files, for example in a benchmark or a script that has to behave the same on every machine, pass `--no-config`.

@@ -1,6 +1,7 @@
 //! Which ignore rules apply where in a walk: a chain from each directory up to the root, in which a directory with no rules of its own uses its parent's link, so most directories cost nothing here.
 
 use std::{
+	borrow::Cow,
 	env,
 	fs::{self, File, FileType},
 	io::{BufRead, BufReader},
@@ -17,12 +18,15 @@ use ignore::{
 use super::super::vendored;
 
 const EXCLUDES_KEY: &[u8] = b"excludesfile";
+const IGNORE_CASE_KEY: &[u8] = b"ignorecase";
 
 /// What's true of the whole walk.
 pub(super) struct Shared {
 	root: PathBuf,
 	skip_hidden: bool,
 	respect_ignores: bool,
+	/// Whether ignore files match whatever the case, as git has them do in this repository. If so, the rules and the directories here and in [`DirRules`] are in lowercase, and match lowercase paths.
+	ignore_case: bool,
 	overrides: Option<Override>,
 	global: Gitignore,
 	global_dir: PathBuf,
@@ -39,26 +43,88 @@ impl Shared {
 		overrides: Option<Override>,
 	) -> (Self, Vec<Error>) {
 		let mut errors = Vec::new();
+		let mut ignore_case = false;
 		let ((global, global_dir), above_root) = if respect_ignores {
-			(global_rules(), rules_above(root, &mut errors))
+			// There's nothing to do about a failure here, and the rules that remain still apply.
+			let absolute = root.canonicalize().ok();
+			ignore_case = ignores_case(absolute.as_deref());
+			let above_root = absolute.and_then(|absolute| rules_above(&absolute, ignore_case, &mut errors));
+			(global_rules(ignore_case), above_root)
 		} else {
 			((Gitignore::empty(), PathBuf::new()), None)
 		};
-		let root = rules_dir(root);
-		(Self { root, skip_hidden, respect_ignores, overrides, global, global_dir, above_root }, errors)
+		let root = rules_dir(root, ignore_case);
+		(Self { root, skip_hidden, respect_ignores, ignore_case, overrides, global, global_dir, above_root }, errors)
+	}
+}
+
+/// Whether git matches ignore files whatever the case in the repository holding the directory at `absolute`. `git init` sets `core.ignoreCase` where the file system ignores case, so without a setting to read, such as outside a repository, that's taken to be so where it usually is.
+fn ignores_case(absolute: Option<&Path>) -> bool {
+	absolute
+		.and_then(|absolute| {
+			let (repository, git) =
+				absolute.ancestors().find_map(|dir| Some((dir, dir.join(".git").metadata().ok()?)))?;
+			let git_dir = git_common_dir(repository, Some(git.file_type())).ok()?;
+			ignore_case_in(&fs::read(git_dir.join("config")).ok()?)
+		})
+		.unwrap_or(cfg!(any(windows, target_os = "macos")))
+}
+
+/// The `ignorecase` setting in a git config file's contents, of which the last counts. Only `[core]` has one.
+fn ignore_case_in(config: &[u8]) -> Option<bool> {
+	config
+		.split(|&byte| byte == b'\n')
+		.filter_map(|line| {
+			let rest = setting(line, IGNORE_CASE_KEY)?;
+			// A key alone is true.
+			let Some(value) = rest.strip_prefix(b"=") else { return rest.is_empty().then_some(true) };
+			let value = value.split(|byte| matches!(byte, b'#' | b';')).next()?.trim_ascii();
+			let is = |words: [&str; 4]| words.iter().any(|word| value.eq_ignore_ascii_case(word.as_bytes()));
+			if is(["true", "yes", "on", "1"]) { Some(true) } else { is(["false", "no", "off", "0"]).then_some(false) }
+		})
+		.next_back()
+}
+
+/// What follows `key` in a line of a git config file, if the line starts with it in any case.
+fn setting<'a>(line: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
+	let line = line.trim_ascii();
+	line.get(key.len()..).filter(|_| line[..key.len()].eq_ignore_ascii_case(key)).map(<[u8]>::trim_ascii_start)
+}
+
+/// Add the rules in the file at `path`, if there is one, in lowercase if they're to ignore case. `GitignoreBuilder` can ignore case itself, but makes a regular expression of every rule to do it, and building those takes a noticeable part of a small run.
+fn add_rules(builder: &mut GitignoreBuilder, path: &Path, ignore_case: bool, errors: &mut Vec<Error>) {
+	if !ignore_case {
+		errors.extend(builder.add(path).filter(|err| !err.is_io()));
+		return;
+	}
+	let Ok(contents) = fs::read(path) else { return };
+	let rules = String::from_utf8_lossy(&contents).to_ascii_lowercase();
+	for rule in rules.trim_start_matches('\u{FEFF}').lines() {
+		if let Err(err) = builder.add_line(None, rule) {
+			errors.push(Error::WithPath { path: path.to_path_buf(), err: Box::new(err) });
+		}
+	}
+}
+
+/// `path` in lowercase if `ignore_case`. Only ASCII letters change, as in git's own matching.
+fn fold_case(path: &Path, ignore_case: bool) -> Cow<'_, Path> {
+	if ignore_case && path.as_os_str().as_encoded_bytes().iter().any(u8::is_ascii_uppercase) {
+		Cow::Owned(path.as_os_str().to_ascii_lowercase().into())
+	} else {
+		Cow::Borrowed(path)
 	}
 }
 
 /// The rules from git's global ignore file, and the working directory, which its paths are relative to. Without one, they can't be matched.
-fn global_rules() -> (Gitignore, PathBuf) {
+fn global_rules(ignore_case: bool) -> (Gitignore, PathBuf) {
 	let path = global_ignore_path();
 	let cwd = env::current_dir();
 	let (Some(path), Ok(cwd)) = (path.filter(|path| path.is_file()), cwd) else {
 		return (Gitignore::empty(), PathBuf::new());
 	};
 	let mut builder = GitignoreBuilder::new(".");
-	let _ = builder.add(path);
-	(builder.build().unwrap_or_else(|_| Gitignore::empty()), cwd)
+	add_rules(&mut builder, &path, ignore_case, &mut Vec::new());
+	(builder.build().unwrap_or_else(|_| Gitignore::empty()), fold_case(&cwd, ignore_case).into_owned())
 }
 
 /// The file that git's `core.excludesFile` names, looking through its config files in order of priority, or else the file git uses by default.
@@ -81,10 +147,7 @@ fn global_ignore_path() -> Option<PathBuf> {
 /// The `excludesfile` setting in a git config file's contents, in whatever section. A full parser isn't worth it: this is what the `ignore` crate reads, without the regular expression that costs a noticeable part of a small run.
 fn excludes_file_in(config: &[u8]) -> Option<PathBuf> {
 	config.split(|&byte| byte == b'\n').find_map(|line| {
-		let line = line.trim_ascii();
-		let rest =
-			line.get(EXCLUDES_KEY.len()..).filter(|_| line[..EXCLUDES_KEY.len()].eq_ignore_ascii_case(EXCLUDES_KEY))?;
-		let value = rest.trim_ascii_start().strip_prefix(b"=")?.trim_ascii();
+		let value = setting(line, EXCLUDES_KEY)?.strip_prefix(b"=")?.trim_ascii();
 		let value = value.strip_prefix(b"\"").unwrap_or(value).trim_ascii_start();
 		let value = value.strip_suffix(b"\"").unwrap_or(value).trim_ascii_end();
 		if value.is_empty() || value.iter().any(u8::is_ascii_whitespace) {
@@ -97,17 +160,15 @@ fn excludes_file_in(config: &[u8]) -> Option<PathBuf> {
 	})
 }
 
-/// The rules in the directories above `root`, if any.
-fn rules_above(root: &Path, errors: &mut Vec<Error>) -> Option<(Vec<DirRules>, PathBuf)> {
-	// There's nothing to do about a failure here, and the rules that remain still apply.
-	let absolute = root.canonicalize().ok()?;
+/// The rules in the directories above the root at `absolute`, if any.
+fn rules_above(absolute: &Path, ignore_case: bool, errors: &mut Vec<Error>) -> Option<(Vec<DirRules>, PathBuf)> {
 	let parents: Vec<DirRules> = absolute
 		.ancestors()
 		.skip(1)
-		.map(|parent| DirRules::read(parent, &Found::unknown(), errors))
+		.map(|parent| DirRules::read(parent, &Found::unknown(), ignore_case, errors))
 		.filter(|rules| !rules.is_empty())
 		.collect();
-	(!parents.is_empty()).then_some((parents, absolute))
+	(!parents.is_empty()).then(|| (parents, fold_case(absolute, ignore_case).into_owned()))
 }
 
 /// Which files of rules a directory listing showed.
@@ -154,13 +215,13 @@ struct DirRules {
 }
 
 impl DirRules {
-	fn read(dir: &Path, found: &Found, errors: &mut Vec<Error>) -> Self {
-		let ignore = found.ignore.then(|| read_rules(dir, ".ignore", errors)).flatten();
-		let git_ignore = found.git_ignore.then(|| read_rules(dir, ".gitignore", errors)).flatten();
+	fn read(dir: &Path, found: &Found, ignore_case: bool, errors: &mut Vec<Error>) -> Self {
+		let ignore = found.ignore.then(|| read_rules(dir, ".ignore", ignore_case, errors)).flatten();
+		let git_ignore = found.git_ignore.then(|| read_rules(dir, ".gitignore", ignore_case, errors)).flatten();
 		let git_exclude = if found.git {
 			let git_type = dir.join(".git").metadata().ok().map(|metadata| metadata.file_type());
 			match git_common_dir(dir, git_type) {
-				Ok(git_dir) => read_rules(&git_dir, "info/exclude", errors),
+				Ok(git_dir) => read_rules(&git_dir, "info/exclude", ignore_case, errors),
 				Err(err) => {
 					errors.extend(err);
 					None
@@ -169,7 +230,7 @@ impl DirRules {
 		} else {
 			None
 		};
-		Self { dir: rules_dir(dir), ignore, git_ignore, git_exclude }
+		Self { dir: rules_dir(dir, ignore_case), ignore, git_ignore, git_exclude }
 	}
 
 	const fn is_empty(&self) -> bool {
@@ -180,18 +241,14 @@ impl DirRules {
 /// The rules in `directory/name`, if it has any. I/O errors just mean there are none.
 ///
 /// They're built with `.` as their root, and given paths relative to where they apply. With any other root, `Gitignore` compares it with `.` by parsing path components for every path, which takes up to 6% of a run.
-fn read_rules(directory: &Path, name: &str, errors: &mut Vec<Error>) -> Option<Gitignore> {
+fn read_rules(directory: &Path, name: &str, ignore_case: bool, errors: &mut Vec<Error>) -> Option<Gitignore> {
 	let path = directory.join(name);
 	// A `stat` is cheaper than failing to open the file, except on Windows.
 	if !cfg!(windows) && !path.exists() {
 		return None;
 	}
 	let mut builder = GitignoreBuilder::new(".");
-	if let Some(err) = builder.add(path)
-		&& !err.is_io()
-	{
-		errors.push(err);
-	}
+	add_rules(&mut builder, &path, ignore_case, errors);
 	match builder.build() {
 		Ok(rules) => (!rules.is_empty()).then_some(rules),
 		Err(err) => {
@@ -244,7 +301,7 @@ impl Rules {
 	) -> Arc<Self> {
 		let own = (shared.respect_ignores && found.any())
 			// Errors in a directory's rules leave those rules out, and aren't reported.
-			.then(|| DirRules::read(dir, found, &mut Vec::new()))
+			.then(|| DirRules::read(dir, found, shared.ignore_case, &mut Vec::new()))
 			.filter(|rules| !rules.is_empty());
 		if own.is_none() && !keep_every_dir {
 			return Arc::clone(self);
@@ -275,6 +332,7 @@ impl Rules {
 	}
 
 	fn matched(&self, path: &Path, is_dir: bool, shared: &Shared) -> Match<()> {
+		let path = &*fold_case(path, shared.ignore_case);
 		let mut totals = RuleMatches::default();
 		for rules in self.links().filter_map(|link| link.own.as_ref()) {
 			totals.add(rules, path, is_dir);
@@ -321,11 +379,11 @@ fn fill(found: &mut Match<()>, rules: Option<&Gitignore>, path: &Path, is_dir: b
 }
 
 /// `dir` as [`relative_to`] takes it: the walk's paths lose any leading `./`, and `.` is where they already start.
-fn rules_dir(dir: &Path) -> PathBuf {
+fn rules_dir(dir: &Path, ignore_case: bool) -> PathBuf {
 	if dir == Path::new(".") {
 		return PathBuf::new();
 	}
-	strip_start(Path::new("./"), dir).unwrap_or(dir).to_path_buf()
+	fold_case(strip_start(Path::new("./"), dir).unwrap_or(dir), ignore_case).into_owned()
 }
 
 /// `path` relative to `dir`, or all of it if it's elsewhere.
@@ -371,5 +429,17 @@ mod tests {
 		assert_eq!(found("excludesfile =\n"), None);
 		assert_eq!(found("excludesfilesomething = /a\n"), None);
 		assert_eq!(found(""), None);
+	}
+
+	#[test]
+	fn ignore_case_is_read_from_git_config() {
+		let found = |config: &str| ignore_case_in(config.as_bytes());
+		assert_eq!(found("[core]\n\tignorecase = true\n"), Some(true));
+		assert_eq!(found("[core]\r\n\tignoreCase=Yes ; as on NTFS\r\n"), Some(true));
+		assert_eq!(found("[core]\n\tignorecase\n"), Some(true));
+		assert_eq!(found("ignorecase = true\nignorecase = false\n"), Some(false));
+		assert_eq!(found("ignorecase = perhaps\n"), None);
+		assert_eq!(found("ignorecases = true\n"), None);
+		assert_eq!(found("[core]\n\tbare = false\n"), None);
 	}
 }

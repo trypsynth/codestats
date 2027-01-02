@@ -539,6 +539,41 @@ mod tests {
 	}
 
 	#[test]
+	fn ignore_files_match_case_as_the_repository_says() {
+		let walked = |ignore_case: &str, root: &str| {
+			let tree = Tree::new(&[
+				(".git/config", &format!("[core]\n\tbare = false\n\tignorecase = {ignore_case}\n")),
+				(".git/info/exclude", "Excluded.rs\n"),
+				(".gitignore", "Built/\n*.LOG\n[X-Z].rs\n"),
+				("sub/built/a.rs", ""),
+				("sub/b.log", ""),
+				("sub/y.rs", ""),
+				("sub/Nested/.gitignore", "/Here.rs\n"),
+				("sub/Nested/hERE.rs", ""),
+				("sub/excluded.rs", ""),
+				("sub/c.rs", ""),
+			]);
+			let found = Mutex::new(BTreeSet::new());
+			walk(&tree.0.join(root), defaults(), &|| {
+				|entry: Result<Entry, Error>| {
+					let name = entry.unwrap().path().file_name().unwrap().to_string_lossy().into_owned();
+					found.lock().unwrap().insert(name);
+				}
+			});
+			found.into_inner().unwrap()
+		};
+		// The rules apply alike from the repository's root and from a directory below it.
+		for root in ["", "sub"] {
+			assert_eq!(walked("true", root), names(&["c.rs"]), "{root}");
+			assert_eq!(
+				walked("false", root),
+				names(&["a.rs", "b.log", "c.rs", "excluded.rs", "hERE.rs", "y.rs"]),
+				"{root}"
+			);
+		}
+	}
+
+	#[test]
 	fn ignore_files_above_the_root_apply() {
 		let tree = Tree::new(&[
 			(".gitignore", "*.log\nsub/skipped.rs\n"),
