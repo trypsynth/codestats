@@ -84,19 +84,17 @@ pub fn count_listed(paths: &[PathBuf], config: &AnalyzerConfig) -> Result<Analys
 								languages,
 								&mut cache,
 							);
-							// A directory only shows itself by failing to be read as a file, which saves a `stat` for every listed file.
-							if let Err(err) = counted {
-								if path.is_dir() {
-									// A link to a directory, which `git ls-files` lists among the files, is only followed with `--symlinks`, as in a walk.
-									if analysis.follow_symlinks || !path.is_symlink() {
-										dirs.push(path.clone());
-									}
-								} else {
-									if verbose {
-										eprintln!("Failed to process {}: {err}", path.display());
-									}
-									skipped += 1;
+							// A directory may fail to be read as a file or be filtered out by name before the read.
+							if !matches!(counted, Ok(true)) && path.is_dir() {
+								// A link to a directory, which `git ls-files` lists among the files, is only followed with `--symlinks`, as in a walk.
+								if analysis.follow_symlinks || !path.is_symlink() {
+									dirs.push(path.clone());
 								}
+							} else if let Err(err) = counted {
+								if verbose {
+									eprintln!("Failed to process {}: {err}", path.display());
+								}
+								skipped += 1;
 							}
 						}
 					}

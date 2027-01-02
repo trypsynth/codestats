@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed directories in standard input lists disappearing when their names don't match a file filter, such as `--ext rs`
 - Added `--show-skipped`, which reports the files that codestats leaves out as generated, vendored, or documentation, and why, with the lines each reason leaves out and the flags that would count them. Pass `-v` to list each file
 - Added cram tests (`.t`), as dune and Mercurial write them, which were counted as Turing, Terra, TADS, or Perl, or not at all: dune's 2,276 count now. Their `  $ ` and `  > ` command lines count as code, in Bash, their expected output counts as code, and their prose counts as comment
 - Added gforth's `.fs` to Forth, which was counted as F#, and a `\` that ends a line or comes before a tab opens a Forth comment too

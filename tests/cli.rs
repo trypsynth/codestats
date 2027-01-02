@@ -384,6 +384,9 @@ fn paths_can_come_from_standard_input() {
 	assert_eq!(count(b"src\nc.rs\nc.rs\n.hidden/d.rs\n", &[]), 3);
 	assert_eq!(count(b"c.rs\0src/a.rs\0", &[]), 2);
 	assert_eq!(count(b"src\n", &["-e", "nested"]), 1);
+	assert_eq!(count(b"src\n", &["--ext", "rs"]), 2);
+	assert_eq!(count(b"src\nc.rs\n", &["--ext", "rs"]), 3);
+	assert_eq!(count(b"src\n", &["--ext", "py"]), 0);
 	let output = cs().current_dir(&root).args(["-", "c.rs"]).output().unwrap();
 	assert!(!output.status.success());
 }
