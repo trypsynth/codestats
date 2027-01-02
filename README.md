@@ -371,13 +371,15 @@ Each tool is judged against its own declared rules, so a failure means that the 
 
 | Tool | Cases that agree, out of 107 |
 | --- | ---: |
-| codestats 1.1.2 | **107** |
 | mezura 3.5.0 | **107** |
+| codestats 1.2.0 | 106 |
 | scc 4.1.0 | 77 |
 | cloc 2.10 | 53 |
 | tokei 15.0.0 | 50 |
 
-codestats' answers are recorded in [`.linejudge/recorded/codestats.toml`](.linejudge/recorded/codestats.toml), and CI fails if any of them changes.
+The case codestats misses has a triple-quoted string passed as an argument, which codestats 1.2.0 counts as code rather than as documentation. LineJudge 0.4.0 can't express that rule yet. Support for it is merged, and will be in LineJudge's next release.
+
+codestats' answers are recorded in [`.linejudge/recorded/codestats.toml`](.linejudge/recorded/codestats.toml), and CI fails if any of them changes, apart from that case's.
 
 To run LineJudge locally:
 

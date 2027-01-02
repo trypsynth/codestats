@@ -1,8 +1,7 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
-- Fixed directories in standard input lists disappearing when their names don't match a file filter, such as `--ext rs`
 - Added `--show-skipped`, which reports the files that codestats leaves out as generated, vendored, or documentation, and why, with the lines each reason leaves out and the flags that would count them. Pass `-v` to list each file
 - Added cram tests (`.t`), as dune and Mercurial write them, which were counted as Turing, Terra, TADS, or Perl, or not at all: dune's 2,276 count now. Their `  $ ` and `  > ` command lines count as code, in Bash, their expected output counts as code, and their prose counts as comment
 - Added gforth's `.fs` to Forth, which was counted as F#, and a `\` that ends a line or comes before a tab opens a Forth comment too
@@ -23,12 +22,13 @@
 - Fixed a triple-quoted string that opens the line after an open bracket, a comma, or a backslash, like an argument written below `render(`, being counted as a docstring. cpython counts 1,910 more lines of code, Julia 2,033, and Jinja 686
 - Fixed C# raw strings opened with more than three quotes, like `""""`, ending at the first `"""` inside them, and Visual Basic strings that span lines, as Visual Basic 14 allows, ending with their first line. Roslyn counts 2,954 more lines of code, most of them test sources inside strings
 - Fixed character literals holding a quote or a comment marker, like Smalltalk's and Erlang's `$"`, Erlang's `$%`, and Elixir's `?"`, opening a comment or a string that ran on
+- Fixed directories in standard input lists disappearing when their names don't match a file filter, such as `--ext rs`
 - Fixed fixed-format COBOL's comment lines with sequence numbers in columns 1 to 6, like `000200* A COMMENT`, and `/` page-eject lines, being counted as code, and a continued line starting with `* C.` being counted as comment. AWS's CardDemo counts 651 more lines of comment. COBOL has strings, so `*>` inside one opens nothing
 - Fixed Free Pascal's `.pp` and `.inc` files being counted as Puppet, C++, or BitBake, or not at all, when they held declarations without `begin`: 1,848 more of FPC's files count as Pascal. Puppet's and BitBake's keywords match their case now, so `{$DEFINE}` and "Description:" aren't theirs
 - Fixed GLSL shaders named `.fs` being counted as F#, Google Apps Script's `.gs` files as Gosu, and Tcl scripts that start as shell scripts and restart with `exec tclsh` as Bash
 - Fixed Idris's `|||` documentation comments being counted as code: Idris 2 counts 9,172 more lines of comment
-- Fixed Nim's `##[ ]##` documentation blocks ending after their first line, and CoffeeScript's `####` headings opening a block comment, which made everything up to the next heading comment: CoffeeScript's compiler counts 1,584 more lines of code
 - Fixed lists of paths on standard input that start with a byte order mark, as Windows PowerShell writes them, losing their first path, or being split into single characters in UTF-16, one of which could be `\`, the whole drive
+- Fixed Nim's `##[ ]##` documentation blocks ending after their first line, and CoffeeScript's `####` headings opening a block comment, which made everything up to the next heading comment: CoffeeScript's compiler counts 1,584 more lines of code
 - Fixed npm's `npm-shrinkwrap.json` being counted: the generated name was listed as `shrinkwrap.json`. `pdm.lock`, `pixi.lock`, `mise.lock`, `MODULE.bazel.lock`, `Package.resolved`, `Cartfile.resolved`, `Gopkg.lock`, and Yarn's `.pnp.cjs` and `.pnp.loader.mjs` count as generated too
 - Fixed Objective-C++ files without Objective-C in them being counted as Maple, Coq files being counted as V, and Metal shaders named `.msl` not being counted. Visual Basic's, QMake's, V's, Verilog's, and Coq's keywords match their case, so English prose doesn't match them
 - Fixed Octave files being counted as MATLAB, with every `#` comment as code, once they used MATLAB's keywords: the Octave statistics package's 777 files are all Octave now. MATLAB files are no longer taken for Miranda, Limbo, or Mercury
