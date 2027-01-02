@@ -28,12 +28,28 @@ pub(super) fn exclusions(root: &Path, config: &AnalysisConfig) -> Result<Option<
 	}
 	let mut builder = OverrideBuilder::new(root);
 	for pattern in &config.exclude_patterns {
+		let pattern = pattern.strip_prefix('!').unwrap_or(pattern);
+		let pattern = if cfg!(windows) { with_slashes(pattern) } else { Cow::Borrowed(pattern) };
+		// A pattern is relative to the root already, and one starting with `/` matches only there.
+		let pattern = pattern.strip_prefix('.').filter(|rest| rest.starts_with('/')).unwrap_or(&pattern);
 		// OverrideBuilder treats patterns without '!' as include rules, so we invert to enforce exclusion.
-		let glob: Cow<'_, str> =
-			if pattern.starts_with('!') { Cow::Borrowed(pattern.as_str()) } else { Cow::Owned(format!("!{pattern}")) };
-		builder.add(&glob)?;
+		builder.add(&format!("!{pattern}"))?;
 	}
 	Ok(Some(builder.build()?))
+}
+
+/// A glob pattern with `/` for the backslashes that separate its directories, as Windows paths are written. One before a bracket or brace still escapes it, since those can be in a file's name.
+fn with_slashes(pattern: &str) -> Cow<'_, str> {
+	if !pattern.contains('\\') {
+		return Cow::Borrowed(pattern);
+	}
+	let mut slashed = String::with_capacity(pattern.len());
+	let mut chars = pattern.chars().peekable();
+	while let Some(c) = chars.next() {
+		let escapes = matches!(chars.peek(), Some('[' | ']' | '{' | '}'));
+		slashed.push(if c == '\\' && !escapes { '/' } else { c });
+	}
+	Cow::Owned(slashed)
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>> {

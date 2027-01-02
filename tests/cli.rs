@@ -382,6 +382,13 @@ fn paths_can_come_from_standard_input() {
 	};
 	// A listed directory is walked, a file counted once however often it's listed, and a hidden one left out as in a walk.
 	assert_eq!(count(b"src\nc.rs\nc.rs\n.hidden/d.rs\n", &[]), 3);
+	// A list may start with a byte order mark, and be UTF-16, as Windows PowerShell's `>` writes it.
+	assert_eq!(count(b"\xEF\xBB\xBFc.rs\r\nsrc/a.rs\r\n", &[]), 2);
+	let utf16 = |to_bytes: fn(u16) -> [u8; 2]| -> Vec<u8> {
+		"\u{FEFF}c.rs\r\nsrc/a.rs\r\n".encode_utf16().flat_map(to_bytes).collect()
+	};
+	assert_eq!(count(&utf16(u16::to_le_bytes), &[]), 2);
+	assert_eq!(count(&utf16(u16::to_be_bytes), &[]), 2);
 	assert_eq!(count(b"c.rs\0src/a.rs\0", &[]), 2);
 	assert_eq!(count(b"src\n", &["-e", "nested"]), 1);
 	let output = cs().current_dir(&root).args(["-", "c.rs"]).output().unwrap();
@@ -540,6 +547,68 @@ fn no_config_ignores_the_configuration_in_the_working_directory() {
 	assert_eq!(files(&["--no-config"]), 2);
 	let both = cs().current_dir(&root).args(["--no-config", "--config", ".codestats.toml"]).output().unwrap();
 	assert_eq!(both.status.code(), Some(2));
+}
+
+#[test]
+fn exclude_patterns_may_start_with_the_current_directory() {
+	let root = scratch_dir("exclude_patterns_may_start_with_the_current_directory");
+	fs::create_dir_all(root.join("src/src")).unwrap();
+	for file in ["a.rs", "src/b.rs", "src/src/c.rs"] {
+		fs::write(root.join(file), "fn main() {}\n").unwrap();
+	}
+	let count = |pattern: &str| {
+		let output =
+			cs().current_dir(&root).args(["--no-config", "-o", "json-compact", "-e", pattern]).output().unwrap();
+		let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+		report["totals"]["file_count"].as_u64().unwrap()
+	};
+	assert_eq!(count("./src"), 1);
+	assert_eq!(count("./src/src"), 2);
+	// It's only the one in the current directory.
+	assert_eq!(count("./c.rs"), 3);
+	assert_eq!(count(".rs"), 3);
+}
+
+#[cfg(windows)]
+#[test]
+fn exclude_patterns_take_backslashes_on_windows() {
+	let root = scratch_dir("exclude_patterns_take_backslashes_on_windows");
+	fs::create_dir_all(root.join("src/deep")).unwrap();
+	for file in ["src/a.rs", "src/deep/b.rs", "src/deep/[id].rs"] {
+		fs::write(root.join(file), "fn main() {}\n").unwrap();
+	}
+	let count = |pattern: &str| {
+		let output =
+			cs().current_dir(&root).args(["--no-config", "-o", "json-compact", "-e", pattern]).output().unwrap();
+		let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+		report["totals"]["file_count"].as_u64().unwrap()
+	};
+	for pattern in ["src\\deep", "src\\deep\\", "src\\deep\\*", "src\\**\\*b.rs"] {
+		assert_eq!(count(pattern), if pattern.ends_with("b.rs") { 2 } else { 1 }, "{pattern}");
+	}
+	// Before a bracket, a backslash still makes it literal.
+	assert_eq!(count(r"\[id\].rs"), 2);
+}
+
+/// `HOME` is rarely set on Windows, outside of Git Bash.
+#[cfg(windows)]
+#[test]
+fn the_home_directory_configuration_is_found_without_home() {
+	let root = scratch_dir("the_home_directory_configuration_is_found_without_home");
+	for dir in ["home", "appdata", "code"] {
+		fs::create_dir(root.join(dir)).unwrap();
+	}
+	fs::write(root.join("home/.codestats.toml"), "[display]\noutput = \"csv\"\n").unwrap();
+	fs::write(root.join("code/a.rs"), "fn main() {}\n").unwrap();
+	let output = cs()
+		.current_dir(root.join("code"))
+		.env_remove("HOME")
+		.env("USERPROFILE", root.join("home"))
+		.env("APPDATA", root.join("appdata"))
+		.output()
+		.unwrap();
+	let stdout = String::from_utf8(output.stdout).unwrap();
+	assert!(!stdout.starts_with("Codestats"), "{stdout}");
 }
 
 #[test]

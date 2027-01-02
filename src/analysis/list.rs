@@ -12,6 +12,7 @@ use anyhow::Result;
 use super::{
 	analyzer::CodeAnalyzer,
 	attributes::{Attributes, DirCache},
+	encoding::decode_marked,
 	git::{PathFilter, path_from_git},
 	pipeline::{self, FileFilter},
 	stats::AnalysisResults,
@@ -24,8 +25,9 @@ use crate::{
 /// How many listed paths a worker takes at a time.
 const BATCH: usize = 256;
 
-/// The paths in a list, one per line or, if it holds a NUL (as `git ls-files -z` writes), one per NUL-terminated entry. Empty entries and repeats are left out.
+/// The paths in a list, one per line or, if it holds a NUL (as `git ls-files -z` writes), one per NUL-terminated entry. Empty entries and repeats are left out. A byte order mark at the start gives its encoding, as in the UTF-16 that Windows PowerShell redirects to a file.
 pub fn parse_list(list: &[u8]) -> Vec<PathBuf> {
+	let list = decode_marked(list);
 	let separator = if list.contains(&0) { 0 } else { b'\n' };
 	let mut seen = HashSet::new();
 	list.split(|&b| b == separator)

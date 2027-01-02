@@ -10,9 +10,9 @@ use anyhow::Result;
 
 use crate::config::Config;
 
-/// Get the user's home directory.
+/// Get the user's home directory: `HOME`, which Windows rarely sets, or else the system's answer.
 fn home_dir() -> Option<PathBuf> {
-	env::var_os("HOME").map(PathBuf::from)
+	env::var_os("HOME").filter(|home| !home.is_empty()).map(PathBuf::from).or_else(env::home_dir)
 }
 
 /// Get the platform-specific config directory.
